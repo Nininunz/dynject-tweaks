@@ -1,9 +1,10 @@
 #!/bin/sh
 # Builds build/libClassicBattery.dylib: x86_64 + arm64 + arm64e, no exported symbols, signed ad-hoc (or with
-# SIGN_IDENTITY="Apple Development: …"). It compiles against the repository's TweakSDK.
+# SIGN_IDENTITY="Apple Development: …"). It compiles against the sdk in ../sdk (DYNJECT_SDK names another).
 set -eu
 export ZERO_AR_DATE=1   # -g: no object file dates in the debug map, so an unchanged build is byte for byte the same
 DIR=$(cd "$(dirname "$0")" && pwd)
+SDKDIR=${DYNJECT_SDK:-$DIR/../sdk}
 OUT="$DIR/build"
 SDK=$(xcrun --show-sdk-path)
 CC=$(xcrun -find clang)
@@ -14,11 +15,11 @@ mkdir -p "$OUT"
 dylib() {
   out="$1"; shift
   mkdir -p "$out"
-  "$CC" -Wall -Wextra -g -O2 -fobjc-arc -fvisibility=hidden -isysroot "$SDK" -I "$DIR/../../TweakSDK/include" "$@" \
+  "$CC" -Wall -Wextra -g -O2 -fobjc-arc -fvisibility=hidden -isysroot "$SDK" -I "$SDKDIR/include" "$@" \
     -mmacosx-version-min=14.0 -arch x86_64 -arch arm64 -arch arm64e -dynamiclib \
     -install_name @rpath/libClassicBattery.dylib \
     -framework AppKit -framework Foundation -framework CoreGraphics -framework IOKit -framework QuartzCore \
-    "$DIR/ClassicBattery.m" "$DIR/../../TweakSDK/DynjectHook.m" -o "$out/libClassicBattery.dylib"
+    "$DIR/ClassicBattery.m" "$SDKDIR/DynjectHook.m" -o "$out/libClassicBattery.dylib"
   strip -S "$out/libClassicBattery.dylib"   # the debug map (build paths) goes; the dSYM -g made next to it keeps the symbols
   if [ "${SIGN_IDENTITY:--}" = "-" ]; then codesign --force --sign - --timestamp=none "$out/libClassicBattery.dylib"
   else codesign --force --sign "$SIGN_IDENTITY" --timestamp "$out/libClassicBattery.dylib"; fi

@@ -63,7 +63,7 @@ build
 install
 -------
 
-    dw tweak install Examples/OLEDFinder --for com.apple.finder
+    dw tweak install OLEDFinder --for com.apple.finder
     dw respring --include com.apple.finder     # or: dw respring --only com.apple.finder
 
 respring leaves finder out unless you name it. install prints "No usable settings

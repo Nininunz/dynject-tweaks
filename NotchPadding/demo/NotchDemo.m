@@ -146,7 +146,7 @@ static NSArray<NSString *> *MenuTitles(void) {
     self.touchedSettings = YES;   // a script (Sweep.swift) puts the setting back itself
 }
 
-/// Writes the tweak's settings the way Workbench does (docs/tweak-format.md) and tells it; -1 switches it off.
+/// Writes the tweak's settings the way Workbench does (dynject-workbench's docs/tweak-format.md) and tells it; -1 switches it off.
 - (void)applyPadding:(NSInteger)padding {
     BOOL on = padding >= 0;
     NSDictionary *payload = @{@"formatVersion": @1, @"perApp": @{}, @"defaults": @{@"enabled": @YES, @"padding": @40},

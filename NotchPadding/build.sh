@@ -1,9 +1,10 @@
 #!/bin/sh
 # Builds build/libNotchPadding.dylib: x86_64 + arm64 + arm64e, no exported symbols, signed ad-hoc (or with
-# SIGN_IDENTITY="Apple Development: …"). It compiles against the repository's TweakSDK.
+# SIGN_IDENTITY="Apple Development: …"). It compiles against the sdk in ../sdk (DYNJECT_SDK names another).
 set -eu
 export ZERO_AR_DATE=1   # -g: no object file dates in the debug map, so an unchanged build is byte for byte the same
 DIR=$(cd "$(dirname "$0")" && pwd)
+SDKDIR=${DYNJECT_SDK:-$DIR/../sdk}
 OUT="$DIR/build"
 SDK=$(xcrun --show-sdk-path)
 CC=$(xcrun -find clang)
@@ -14,11 +15,11 @@ mkdir -p "$OUT"
 dylib() {
   out="$1"; shift
   mkdir -p "$out"
-  "$CC" -Wall -Wextra -g -O2 -fobjc-arc -fvisibility=hidden -isysroot "$SDK" -I "$DIR/../../TweakSDK/include" "$@" \
+  "$CC" -Wall -Wextra -g -O2 -fobjc-arc -fvisibility=hidden -isysroot "$SDK" -I "$SDKDIR/include" "$@" \
     -mmacosx-version-min=14.0 -arch x86_64 -arch arm64 -arch arm64e -dynamiclib \
     -install_name @rpath/libNotchPadding.dylib \
     -framework AppKit -framework Foundation -framework CoreGraphics \
-    "$DIR/NotchPadding.m" "$DIR/../../TweakSDK/DynjectHook.m" -o "$out/libNotchPadding.dylib"
+    "$DIR/NotchPadding.m" "$SDKDIR/DynjectHook.m" -o "$out/libNotchPadding.dylib"
   strip -S "$out/libNotchPadding.dylib"   # the debug map (build paths) goes; the dSYM -g made next to it keeps the symbols
   if [ "${SIGN_IDENTITY:--}" = "-" ]; then codesign --force --sign - --timestamp=none "$out/libNotchPadding.dylib"
   else codesign --force --sign "$SIGN_IDENTITY" --timestamp "$out/libNotchPadding.dylib"; fi
@@ -56,9 +57,7 @@ PLIST
   if [ "$1" = "demo" ]; then open "$APP"; exit 0; fi
   shift
   xcrun swiftc -O -sdk "$SDK" "$DIR/demo/Sweep.swift" -o "$OUT/NotchSweep"
-  # dw: the repository's build when there is one, else the one on PATH
-  REPO_DW="$DIR/../../.build/debug/dw"
-  [ -x "$REPO_DW" ] && export DW="${DW:-$REPO_DW}"
+  # dw: $DW when set, else the one on PATH
   exec "$OUT/NotchSweep" "$APP" "$@"
 fi
 

@@ -1,0 +1,61 @@
+# ./test-all.sh on every push to main and every pull request, twice side by side: against the sdk kept in
+# this repository, and against the one on dynject-workbench's main, so a change there that breaks a tweak
+# shows up here. the second also runs every monday, when nothing here has changed.
+name: test
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '43 9 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-all:
+    name: test-all (${{ matrix.sdk }} sdk)
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [own, workbench]
+    # macOS 27, Xcode 27, arm64.
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: workbench's sdk
+        if: matrix.sdk == 'workbench'
+        uses: actions/checkout@v7
+        with:
+          repository: Nininunz/dynject-workbench
+          path: .build/workbench
+          sparse-checkout: TweakSDK
+
+      - name: toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+
+      - name: test-all
+        run: |
+          [ "$SDK" = own ] || export DYNJECT_SDK="$PWD/.build/workbench/TweakSDK"
+          ./test-all.sh
+        env:
+          SDK: ${{ matrix.sdk }}
+
+      - name: upload logs
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-all-logs-${{ matrix.sdk }}
+          path: .build/test-all/
+          retention-days: 7

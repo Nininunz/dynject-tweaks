@@ -10,7 +10,7 @@ set -eu
 export ZERO_AR_DATE=1   # -g: no object file dates in the debug map, so an unchanged build is byte for byte the same
 DIR=$(cd "$(dirname "$0")" && pwd)
 OUT="$DIR/build"
-SDKDIR="$DIR/../../TweakSDK"
+SDKDIR=${DYNJECT_SDK:-$DIR/../sdk}
 SDK=$(xcrun --show-sdk-path)
 CC=$(xcrun -find clang)
 
@@ -34,7 +34,7 @@ build_dylib() {
 build_dylib "$OUT/libOLEDFinder.dylib"
 [ "${1:-}" = "test" ] || exit 0
 
-TEST=${OLF_TEST_DIR:-$DIR/../../.build/oledfinder-test}
+TEST=${OLF_TEST_DIR:-$DIR/../.build/oledfinder-test}
 mkdir -p "$TEST"
 TEST=$(cd "$TEST" && pwd)
 build_dylib "$TEST/libOLEDFinder.dylib" '-DOLF_TEST_BUNDLE="local.dynject.oledfinder.testhost"'
