@@ -44,6 +44,23 @@ touched. ci runs the same script against the sdk copy in sdk/ and against
 workbench's current one.
 
 
+writing and publishing your own
+-------------------------------
+
+each folder here is laid out the way `dw new` lays one out, and is a fair
+model for a tweak of your own: a source file, a manifest, a `build.sh`, a
+readme, and for most a test host.
+workbench's walkthrough goes from `dw new` to a signed repository that other
+people can add:
+https://github.com/Nininunz/dynject-workbench/blob/main/docs/publishing.md
+
+what a tweak can and cannot do, and where it can load:
+https://github.com/Nininunz/dynject-workbench/blob/main/docs/tweak-limits.md
+
+these four are published in workbench's default catalog, not from this
+repository.
+
+
 sdk
 ---
 
