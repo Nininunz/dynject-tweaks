@@ -1,9 +1,11 @@
 oled finder
 ===========
 
-example tweak: finder's browser windows in pure black (#000000), for oled screens.
-no settings page; the colours are constants. tweak id `local.dynject.oledfinder`,
-loads only in `com.apple.finder` (`DH_CTOR` bundle filter), logs under that id.
+example tweak: finder browsers and appkit open/save panels in pure black (#000000),
+for oled screens. the sidebar icon accent color is configurable in dynject
+workbench (auto uses macOS accent). tweak id `local.dynject.oledfinder`; it loads
+in finder and `com.apple.appkit.xpc.openAndSavePanelService`, which hosts file
+pickers for apps such as safari.
 
 built with dynject-workbench's sdk: free and noncommercial; don't sell tweaks built with it.
 
@@ -11,7 +13,8 @@ built with dynject-workbench's sdk: free and noncommercial; don't sell tweaks bu
 what it does
 ------------
 
-in every finder browser window (class `TBrowserWindow`):
+in every finder browser window (`TBrowserWindow`) and open/save service panel
+(`NSOpenPanelServicePanel`/`NSSavePanelServicePanel`):
 
 - dark appearance (DarkAqua) and a black window background, so text and icons stay
   light even when the system is in light mode.
@@ -22,24 +25,30 @@ in every finder browser window (class `TBrowserWindow`):
   (`NSScrollPocket`, so rows scrolled under them are still hidden, now by black).
 - scroll, clip, table, outline, collection and column views draw black. no row stripes.
   grid lines and split view dividers use the separator colour.
+- sidebar icons whose AppKit rendering requests the system accent use the chosen
+  color; icons with their own colors stay unchanged. auto keeps the macOS accent.
 - left alone: selection highlights (selection material), the toolbar's glass buttons,
-  menus, popovers, sheets.
+  menus, popovers and unrelated sheets.
 
 how: `-[NSView viewDidMoveToWindow]` is hooked; one class check per view decides
-whether it's in a browser window, and only those views are touched, once. the setters
+whether it's in a target window, and only those views are touched, once. the setters
 for the same properties (`setBackgroundColor:`, `setBackgroundColors:`,
 `setDrawsBackground:`, `setUsesAlternatingRowBackgroundColors:`, `setGridColor:`,
 `setMaterial:`, `setAppearance:`, glass `setContentView:`) are hooked so finder can't
-put grey back later; outside browser windows they pass straight through. nothing runs
+put grey back later; outside target windows they pass straight through. nothing runs
 per frame or per draw.
 
 never touched: the desktop (class `TDesktopWindow`, and any window below the normal
-window level), get info, quick look, preferences and every other window class. if
-finder renames `TBrowserWindow` the tweak logs it and does nothing.
+window level), get info, quick look, preferences and unrelated panel classes.
+if finder renames `TBrowserWindow`, finder browsers are left alone.
 
 
-the constants
--------------
+settings and constants
+----------------------
+
+Workbench → OLED Finder → Sidebar → Icon accent color. Changes apply live to
+Finder browsers and open/save panels. Auto keeps the system accent. The chosen
+color affects only sidebar icons rendered with the system accent.
 
 top of `OLEDFinder.m`, `0xRRGGBB`:
 
@@ -64,10 +73,14 @@ install
 -------
 
     dw tweak install OLEDFinder --for com.apple.finder
-    dw respring --include com.apple.finder     # or: dw respring --only com.apple.finder
+    dw respring --include com.apple.finder
 
-respring leaves finder out unless you name it. install prints "No usable settings
-items." for the manifest; that's expected, there are none.
+open/save panels run in `com.apple.appkit.xpc.openAndSavePanelService`, not in
+safari or the app that opened them. dynject's config also needs a narrow
+`allow:com.apple.appkit.xpc.openAndSavePanelService` and a `dylib-override`
+that allows only OLED Finder in that service. restart dynjectd after editing
+config, then reopen affected file pickers. the icon accent color appears in
+the tweak settings after install.
 
 
 undo

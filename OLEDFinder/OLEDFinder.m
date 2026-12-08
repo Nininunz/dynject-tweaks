@@ -1,8 +1,7 @@
-// OLEDFinder: pure black Finder browser windows, for OLED screens. No settings; the colours are the constants below.
+// OLEDFinder: pure black Finder browsers and Open/Save panels, with a configurable sidebar icon accent.
 //
-// Only windows of Finder's browser window class (TBrowserWindow) are changed, and never one below the normal window
-// level or of the desktop's class (TDesktopWindow): the desktop, Get Info, Quick Look, panels, sheets, menus and
-// popovers keep their normal look. In a browser window it:
+// Only Finder browser windows (TBrowserWindow) and AppKit's Open/Save service panels are changed. The desktop,
+// Get Info, Quick Look, unrelated panels, menus and popovers keep their normal look. In a target window it:
 //   - gives the window the dark appearance (DarkAqua) and a black background, so text and icons stay light;
 //   - puts an opaque black view at the bottom of every translucent background, so it no longer draws grey:
 //     NSVisualEffectViews with a background material (window, content, sidebar, titlebar, header), Liquid Glass
@@ -10,7 +9,7 @@
 //     header (NSScrollPocket). Selection, menu and popover materials and the toolbar's glass buttons are left alone;
 //   - makes scroll, clip, table, outline, collection and column (NSBrowser) views draw black, turns off alternating
 //     row stripes and draws grid lines and split view dividers in the separator colour.
-// Views are handled once, when they enter a browser window (-[NSView viewDidMoveToWindow]), and again only when the
+// Views are handled once, when they enter a target window (-[NSView viewDidMoveToWindow]), and again only when the
 // app later sets one of the properties above (a setter hook substitutes the black value). Nothing runs per frame.
 //
 //   ./build.sh
@@ -21,8 +20,10 @@
 #import <objc/runtime.h>
 #import <os/log.h>
 #import "DynjectHook.h"
+#import "DynjectTweak.h"
 
 #define OLF_ID_C "local.dynject.oledfinder"
+#define OLF_ID @OLF_ID_C
 
 // The look. 0xRRGGBB, sRGB.
 static const uint32_t kOLEDBackground = 0x000000;   // every background: pure black, pixels off
@@ -30,19 +31,22 @@ static const uint32_t kOLEDSeparator  = 0x1C1C1E;   // grid lines and split view
 static const BOOL     kOLEDGlassTitlebar = YES;     // YES: the titlebar band keeps the stock glass and scroll edge
                                                     // effect over the black content; NO: black there too
 
-// Finder's window classes. Only the first is changed; the second is excluded even if it ever became a subclass.
+// Finder's window classes. The desktop is excluded even if it ever becomes a browser subclass.
 static const char *const kOLFBrowserWindowClass = "TBrowserWindow";
 static const char *const kOLFDesktopWindowClass = "TDesktopWindow";
 
 #ifdef OLF_TEST_BUNDLE   // test build (./build.sh test): also loads in the test host, never shipped
-#define OLF_BUNDLES "com.apple.finder", OLF_TEST_BUNDLE
+#define OLF_BUNDLES "com.apple.finder", "com.apple.appkit.xpc.openAndSavePanelService", OLF_TEST_BUNDLE
 #else
-#define OLF_BUNDLES "com.apple.finder"
+#define OLF_BUNDLES "com.apple.finder", "com.apple.appkit.xpc.openAndSavePanelService"
 #endif
 
 static Class gOLFBrowserWindow, gOLFDesktopWindow, gOLFGlassView, gOLFScrollPocket;
-static NSColor *gOLFBlack, *gOLFSeparator;
+static BOOL gOLFPanelService;
+static NSColor *gOLFBlack, *gOLFSeparator, *gOLFAccent;
 static char kOLFWindowDoneKey;
+static __thread BOOL gOLFInsideSidebarVibrancy;
+static DHHook *gOLFImageVibrancyHook, *gOLFSystemAccentHook;
 
 static os_log_t OLFLog(void) {
     static os_log_t log;
@@ -56,11 +60,31 @@ static NSColor *OLFColor(uint32_t rgb) {
                                 blue:(rgb & 0xFF) / 255.0 alpha:1];
 }
 
-/// A Finder browser window: of class TBrowserWindow, not the desktop's class, at normal level or above.
-static BOOL OLFIsBrowserWindow(NSWindow *w) {
-    if (!w || !gOLFBrowserWindow || ![w isKindOfClass:gOLFBrowserWindow]) return NO;
-    if (gOLFDesktopWindow && [w isKindOfClass:gOLFDesktopWindow]) return NO;
-    return w.level >= NSNormalWindowLevel;
+/// A custom tint for source-list icons; "auto" keeps Finder's own accent color.
+static NSColor *OLFReadAccent(void) {
+    NSString *value = DTPrefString(OLF_ID, @"accentColor", @"auto");
+    if (![value hasPrefix:@"#"] || (value.length != 7 && value.length != 9)) return nil;
+    unsigned int hex = 0;
+    NSScanner *scanner = [NSScanner scannerWithString:[value substringFromIndex:1]];
+    if (![scanner scanHexInt:&hex] || !scanner.isAtEnd) return nil;
+    CGFloat alpha = 1;
+    if (value.length == 9) { alpha = (hex & 0xFF) / 255.0; hex >>= 8; }
+    return [OLFColor(hex) colorWithAlphaComponent:alpha];
+}
+
+/// Finder browser windows, or Open/Save panels in AppKit's dedicated panel service.
+static BOOL OLFIsTargetWindow(NSWindow *w) {
+    if (!w || w.level < NSNormalWindowLevel) return NO;
+    if (gOLFBrowserWindow && [w isKindOfClass:gOLFBrowserWindow])
+        return !gOLFDesktopWindow || ![w isKindOfClass:gOLFDesktopWindow];
+    if (gOLFPanelService) {
+        for (Class c = [w class]; c; c = class_getSuperclass(c)) {
+            const char *name = class_getName(c);
+            if (strcmp(name, "NSOpenPanelServicePanel") == 0 ||
+                strcmp(name, "NSSavePanelServicePanel") == 0) return YES;
+        }
+    }
+    return NO;
 }
 
 #pragma mark - Black backdrop
@@ -187,6 +211,24 @@ static void OLFApplyToTree(NSView *v) {
     for (NSView *sub in [v.subviews copy]) OLFApplyToTree(sub);
 }
 
+static void OLFRefreshAccentTree(NSView *v) {
+    if ([v isKindOfClass:[NSImageView class]]) {
+        for (NSView *a = v.superview; a; a = a.superview) {
+            if ([NSStringFromClass([a class]) isEqualToString:@"TSidebarItemCell"] ||
+                [NSStringFromClass([a class]) isEqualToString:@"FI_TSidebarItemCell"]) {
+                SEL update = NSSelectorFromString(@"_updateVibrancy");
+                if ([v respondsToSelector:update]) {
+                    void (*call)(id, SEL) = (void (*)(id, SEL))[v methodForSelector:update];
+                    call(v, update);
+                }
+                v.needsDisplay = YES;
+                break;
+            }
+        }
+    }
+    for (NSView *sub in [v.subviews copy]) OLFRefreshAccentTree(sub);
+}
+
 /// The window-wide part, once per window; afterwards views are handled as they arrive.
 static void OLFApplyToWindow(NSWindow *w) {
     if (objc_getAssociatedObject(w, &kOLFWindowDoneKey)) return;
@@ -207,7 +249,7 @@ static void OLFApplyToWindow(NSWindow *w) {
 - (void)viewDidMoveToWindow {
     DH_ORIG(void (*)(id, SEL));
     NSWindow *w = [(NSView *)self window];
-    if (!OLFIsBrowserWindow(w)) return;
+    if (!OLFIsTargetWindow(w)) return;
     if (!objc_getAssociatedObject(w, &kOLFWindowDoneKey)) OLFApplyToWindow(w);
     else OLFApplyToView((NSView *)self);
 }
@@ -217,17 +259,17 @@ static void OLFApplyToWindow(NSWindow *w) {
 @interface OLF_NSWindowHook : NSObject @end
 @implementation OLF_NSWindowHook
 - (void)setBackgroundColor:(NSColor *)c {
-    if (OLFIsBrowserWindow((NSWindow *)self) && objc_getAssociatedObject(self, &kOLFWindowDoneKey)) c = gOLFBlack;
+    if (OLFIsTargetWindow((NSWindow *)self) && objc_getAssociatedObject(self, &kOLFWindowDoneKey)) c = gOLFBlack;
     DH_ORIG(void (*)(id, SEL, NSColor *), c);
 }
 - (void)setAppearance:(NSAppearance *)a {
-    if (OLFIsBrowserWindow((NSWindow *)self) && objc_getAssociatedObject(self, &kOLFWindowDoneKey))
+    if (OLFIsTargetWindow((NSWindow *)self) && objc_getAssociatedObject(self, &kOLFWindowDoneKey))
         a = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     DH_ORIG(void (*)(id, SEL, NSAppearance *), a);
 }
 @end
 
-#define OLF_IN_BROWSER(view) OLFIsBrowserWindow([(NSView *)(view) window])
+#define OLF_IN_BROWSER(view) OLFIsTargetWindow([(NSView *)(view) window])
 
 @interface OLF_NSScrollViewHook : NSObject @end
 @implementation OLF_NSScrollViewHook
@@ -281,6 +323,34 @@ static void OLFApplyToWindow(NSWindow *w) {
 }
 @end
 
+// AppKit asks for controlAccentColor while computing an image cell's vibrancy filter. Scope that
+// request to Finder and FinderKit sidebar item cells, so only icons driven by the system accent change.
+static NSColor *OLFSystemAccent(id cls, SEL command) {
+    if (gOLFInsideSidebarVibrancy && gOLFAccent) {
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{ os_log(OLFLog(), "using custom accent for Finder sidebar icons"); });
+        return gOLFAccent;
+    }
+    return DH_CALL_ORIG(gOLFSystemAccentHook, NSColor *(*)(id, SEL), cls, command);
+}
+
+static BOOL OLFIsSidebarCell(NSView *view) {
+    for (NSView *a = view; a; a = a.superview) {
+        NSString *name = NSStringFromClass([a class]);
+        if ([name isEqualToString:@"TSidebarItemCell"] || [name isEqualToString:@"FI_TSidebarItemCell"])
+            return YES;
+    }
+    return NO;
+}
+
+static id OLFImageVibrancy(id cell, SEL command, NSView *view) {
+    BOOL previous = gOLFInsideSidebarVibrancy;
+    gOLFInsideSidebarVibrancy = OLFIsSidebarCell(view) && OLFIsTargetWindow(view.window);
+    id result = DH_CALL_ORIG(gOLFImageVibrancyHook, id (*)(id, SEL, NSView *), cell, command, view);
+    gOLFInsideSidebarVibrancy = previous;
+    return result;
+}
+
 @interface OLF_NSSplitViewHook : NSObject @end
 @implementation OLF_NSSplitViewHook
 - (NSColor *)dividerColor {
@@ -290,17 +360,27 @@ static void OLFApplyToWindow(NSWindow *w) {
 
 DH_CTOR(OLF_ID_C, OLF_BUNDLES) {
     DH_REQUIRE_SYSTEM("27.0");   // = minimumSystemVersion in OLEDFinder.workbench.plist
+    gOLFPanelService = [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.appkit.xpc.openAndSavePanelService"];
     gOLFBrowserWindow = DHClass(kOLFBrowserWindowClass);
     gOLFDesktopWindow = DHClass(kOLFDesktopWindowClass);
     gOLFGlassView = DHClass("NSGlassEffectView");   // macOS 26 and later, like the next one
     gOLFScrollPocket = DHClass("NSScrollPocket");
-    if (!gOLFBrowserWindow) {
+    if (!gOLFBrowserWindow && !gOLFPanelService) {
         // Finder renamed its window class: change nothing rather than guess which windows are browsers.
         os_log(OLFLog(), "no %{public}s class in this Finder; doing nothing", kOLFBrowserWindowClass);
         return;
     }
     gOLFBlack = OLFColor(kOLEDBackground);
     gOLFSeparator = OLFColor(kOLEDSeparator);
+    gOLFAccent = OLFReadAccent();
+    DTPrefObserve(OLF_ID, dispatch_get_main_queue(), ^{
+        gOLFAccent = OLFReadAccent();
+        for (NSWindow *w in NSApp.windows) {
+            if (!OLFIsTargetWindow(w)) continue;
+            NSView *root = w.contentView.superview ?: w.contentView;
+            if (root) OLFRefreshAccentTree(root);
+        }
+    });
 
     NSUInteger n = 0;
     n += DHHookClass([OLF_NSViewHook class], [NSView class], NULL);
@@ -310,6 +390,13 @@ DH_CTOR(OLF_ID_C, OLF_BUNDLES) {
     n += DHHookClass([OLF_NSTableViewHook class], [NSTableView class], NULL);
     n += DHHookClass([OLF_NSCollectionViewHook class], [NSCollectionView class], NULL);
     n += DHHookClass([OLF_NSBrowserHook class], [NSBrowser class], NULL);
+    DHHookMessageEx([NSImageCell class], NSSelectorFromString(@"_vibrancyFilterForControlView:"),
+                    (IMP)OLFImageVibrancy, NULL, &gOLFImageVibrancyHook);
+    if (gOLFImageVibrancyHook)
+        DHHookMessageEx(object_getClass([NSColor class]), @selector(controlAccentColor),
+                        (IMP)OLFSystemAccent, NULL, &gOLFSystemAccentHook);
+    n += gOLFImageVibrancyHook != NULL;
+    n += gOLFSystemAccentHook != NULL;
     n += DHHookClass([OLF_NSVisualEffectViewHook class], [NSVisualEffectView class], NULL);
     n += DHHookClass([OLF_NSSplitViewHook class], [NSSplitView class], NULL);
     if (gOLFGlassView) n += DHHookClass([OLF_NSGlassEffectViewHook class], gOLFGlassView, NULL);

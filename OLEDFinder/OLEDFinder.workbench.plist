@@ -5,16 +5,33 @@
 	<key>formatVersion</key><integer>1</integer>
 	<key>identifier</key><string>local.dynject.oledfinder</string>
 	<key>name</key><string>OLED Finder</string>
-	<key>summary</key><string>Pure black Finder browser windows. No settings: the colours are constants in OLEDFinder.m.</string>
-	<key>version</key><string>0.1.0</string>
+	<key>summary</key><string>Pure black Finder browsers and Open/Save panels, with a customizable sidebar icon accent color.</string>
+	<key>version</key><string>0.3.0</string>
 	<key>minimumSystemVersion</key><string>27.0</string>
 	<key>testedSystemVersions</key><string>27.2</string>
 	<key>author</key><string>Dynject Workbench example</string>
 	<key>dylib</key><string>/opt/dynject/lib/tweaks/libOLEDFinder.dylib</string>
-	<key>takesEffect</key><string>relaunch</string>
+	<key>takesEffect</key><string>live</string>
 	<!-- What dw doctor --apis checks after a macOS update. Finder's window classes live in its executable, which can't
 	     be loaded, so they are looked up as strings. Without NSGlassEffectView or NSScrollPocket the sidebar glass and
 	     the scroll edge effect keep their stock colours; the rest still works. -->
+	<key>sections</key>
+	<array>
+		<dict>
+			<key>title</key><string>Sidebar</string>
+			<key>items</key>
+			<array>
+				<dict>
+					<key>type</key><string>color</string>
+					<key>key</key><string>accentColor</string>
+					<key>title</key><string>Icon accent color</string>
+					<key>footer</key><string>Changes only sidebar icons that use the macOS accent color. Other icon colors stay unchanged. Auto uses the macOS accent color.</string>
+					<key>default</key><string>auto</string>
+					<key>allowAuto</key><true/>
+				</dict>
+			</array>
+		</dict>
+	</array>
 	<key>requires</key>
 	<array>
 		<dict>
